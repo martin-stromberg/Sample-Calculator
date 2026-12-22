@@ -1,0 +1,84 @@
+name: Pre-Release
+
+# Minimaler Pre-Release-Workflow: Push auf staging -> Tests -> Pre-Release.
+# Angelehnt an den Staging-Workflow der Softwareschmiede, aber bewusst minimal:
+# kein semantic-release, kein Backmerge-Handling, kein Asset-Repair.
+# Tag-Schema: v0.1.0-pre.<laufende Nummer> (einfach, monoton, ohne Tooling).
+# Bei Pushs ohne erkennbare Projektstruktur (Bootstrap-Zustand) wird ebenfalls
+# ein Pre-Release erzeugt - der Nachweis der Kette soll nicht vom Anwendungscode
+# abhaengen; die Tests laufen dann trivial gruen.
+
+on:
+  push:
+    branches:
+      - staging
+
+concurrency:
+  group: staging-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect project type and run tests
+        run: |
+          set -e
+          if [ -f package.json ]; then
+            echo "Detected Node.js project"
+            corepack enable 2>/dev/null || true
+            if [ -f package-lock.json ]; then npm ci; else npm install; fi
+            npm test
+          elif ls *.sln *.csproj **/*.csproj 2>/dev/null | grep -q .; then
+            echo "Detected .NET project"
+            dotnet test --nologo
+          elif [ -f pyproject.toml ] || [ -f requirements.txt ] || [ -d tests ]; then
+            echo "Detected Python project"
+            python -m pip install --upgrade pip
+            [ -f requirements.txt ] && pip install -r requirements.txt
+            pip install pytest
+            python -m pytest
+          else
+            echo "::notice::No recognizable project structure yet - nothing to test (repository bootstrap state)."
+          fi
+
+  prerelease:
+    name: prerelease
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          tag="v0.1.0-pre.${{ github.run_number }}"
+          echo "Creating pre-release $tag for commit ${{ github.sha }}"
+
+          # Commit-Liste seit dem letzten Pre-Release als Release-Body (minimal)
+          previous_tag=$(git tag -l 'v0.1.0-pre.*' --sort=-creatordate | head -1 || true)
+          if [ -n "$previous_tag" ]; then
+            notes="$(git log --oneline "$previous_tag"..HEAD | sed 's/^/- /')"
+          else
+            notes="$(git log --oneline -10 | sed 's/^/- /')"
+          fi
+          printf -v body_text "Automatisch erzeugtes Pre-Release von \`staging\` (Commit ${{ github.sha }}).\n\nAenderungen:\n%s" "$notes"
+
+          gh release create "$tag" \
+            --repo "${{ github.repository }}" \
+            --title "Pre-Release $tag" \
+            --notes "$body_text" \
+            --prerelease \
+            --target "${{ github.sha }}"
