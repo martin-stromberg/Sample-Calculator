@@ -1,0 +1,10 @@
+issue.md
+
+# .NET build artifacts
+bin/
+obj/
+TestResults/
+
+# IDE
+.vs/
+*.user
