@@ -31,6 +31,7 @@ jobs:
             npm test
           elif ls *.sln *.csproj **/*.csproj 2>/dev/null | grep -q .; then
             echo "Detected .NET project"
+            dotnet build --nologo
             dotnet test --nologo
           elif [ -f pyproject.toml ] || [ -f requirements.txt ] || [ -d tests ]; then
             echo "Detected Python project"
